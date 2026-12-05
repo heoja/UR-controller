@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog, QFrame, Q
                                QSpinBox, QVBoxLayout, QWidget)
 
 from core.experiment import ABORTED, DONE, ERROR, ESTOP, IDLE, PAUSED, RUNNING
-from core.frames import base_to_uv, tilt_from_vertical_deg
+from core.frames import base_to_uv, tilt_from_normal_deg, tilt_from_vertical_deg
 from gui import theme
 from gui.site_view import SiteView
 from gui.theme import C
@@ -32,12 +32,12 @@ DIRS = ("+u", "-u", "+v", "-v")
 STATE_TEXT = {IDLE: "Idle", RUNNING: "Running", PAUSED: "Paused", ESTOP: "E-STOP", DONE: "Done",
               ABORTED: "Aborted", ERROR: "Error"}
 STATE_CHIP = {IDLE: "idle", RUNNING: "info", PAUSED: "warn", ESTOP: "bad", DONE: "ok", ABORTED: "warn", ERROR: "bad"}
-EVENT_SKIP = {"MOVE", "BIAS", "APPROACH", "PRESS", "HOLD", "TAN", "LIFT", "RETURN", "RETRACT", "IDLE"}
+EVENT_SKIP = {"MOVE", "BIAS", "APPROACH", "PRESS", "PRESSED", "HOLD", "TAN", "LIFT", "RETURN", "RETRACT", "IDLE"}
 EVENT_COLOR = {"TRIP": C["danger"], "ESTOP": C["danger"], "ERROR": C["danger"], "WARN": C["warn"],
                "RUN_DONE": C["ok"], "RECOVERED": C["ok"], "PLANE": C["ok"], "SITE_DONE": C["text2"],
-               "F_MAX_REACHED": C["warn"]}
+               "F_MAX_REACHED": C["warn"], "DEPTH_LIMIT": C["warn"]}
 PLOT_S = 20.0            # 그래프 창 [s]
-MM = ("depth_start", "depth_step", "depth_max", "tan_dist", "v_press", "v_tan", "a_tan", "lift")   # mm → m
+MM = ("depth_max", "tan_dist", "v_press", "v_tan", "a_tan", "lift")   # mm → m
 
 
 def _spin(val: float, lo: float, hi: float, step: float, dec: int = 2, suffix: str = "") -> QDoubleSpinBox:
@@ -191,12 +191,20 @@ class MainWindow(QMainWindow):
 
         al, all_ = theme.card("Align")
         b = theme.button("Vertical to robot base", "", "Rotate the tool so tool Z = base −Z (position unchanged)")
-        b.clicked.connect(lambda: self.submit("align"))
+        b.clicked.connect(lambda: self.submit("align", mode="vertical"))
         all_.addWidget(b)
+        self.btn_align_plane = theme.button("Parallel to sensor plane", "",
+                                            "Tilt the indenter face parallel to the P1–P3 plane, as during the run "
+                                            "(position and yaw unchanged)")
+        self.btn_align_plane.clicked.connect(lambda: self.submit("align", mode="plane"))
+        all_.addWidget(self.btn_align_plane)
         kv = QGridLayout()
         kv.addWidget(theme.label("Tilt from vertical", "kvKey"), 0, 0)
         self.lbl_tilt = theme.label("— °", "kvVal")
         kv.addWidget(self.lbl_tilt, 0, 1)
+        kv.addWidget(theme.label("Tilt from plane normal", "kvKey"), 1, 0)
+        self.lbl_tilt_n = theme.label("— °", "kvVal")
+        kv.addWidget(self.lbl_tilt_n, 1, 1)
         all_.addLayout(kv)
         v.addWidget(al)
 
@@ -252,10 +260,11 @@ class MainWindow(QMainWindow):
         d = self.cfg.get("params") or {}
         self.par = {}
         items = [
+            ("f_start", "Target force start", _spin(d.get("f_start", 2.0), 0.1, 50, 0.5, 1, "N")),
+            ("f_step", "Target force step", _spin(d.get("f_step", 2.0), 0.1, 50, 0.5, 1, "N")),
+            ("f_end", "Target force end", _spin(d.get("f_end", 16.0), 0.1, 50, 0.5, 1, "N")),
             ("f_max", "Stop site at Fz ≥", _spin(d.get("f_max", 20.0), 0.5, 50, 0.5, 1, "N")),
-            ("depth_start", "Depth start", _spin(d.get("depth_start", 0.2), 0.0, 10, 0.1, 2, "mm")),
-            ("depth_step", "Depth step", _spin(d.get("depth_step", 0.2), 0.01, 5, 0.05, 2, "mm")),
-            ("depth_max", "Depth max", _spin(d.get("depth_max", 3.0), 0.1, 10, 0.1, 1, "mm")),
+            ("depth_max", "Depth limit", _spin(d.get("depth_max", 3.0), 0.1, 10, 0.1, 1, "mm")),
             ("tan_dist", "Tangential distance", _spin(d.get("tan_dist", 2.0), 0.1, 10, 0.5, 1, "mm")),
             ("v_press", "Press speed", _spin(d.get("v_press", 0.2), 0.01, 10, 0.05, 2, "mm/s")),
             ("v_tan", "Tangential speed", _spin(d.get("v_tan", 0.2), 0.01, 10, 0.05, 2, "mm/s")),
@@ -264,7 +273,7 @@ class MainWindow(QMainWindow):
             ("hold_s", "Hold", _spin(d.get("hold_s", 1.0), 0.0, 30, 0.5, 1, "s")),
         ]
         for i, (key, txt, sp) in enumerate(items):
-            r, c = i % 5, (i // 5) * 2
+            r, c = i % 6, (i // 6) * 2
             g3.addWidget(theme.label(txt, "kvKey"), r, c)
             g3.addWidget(sp, r, c + 1)
             self.par[key] = sp
@@ -360,7 +369,7 @@ class MainWindow(QMainWindow):
             g.addLayout(col, 0, i)
             self.now[key] = m
         ll.addLayout(g)
-        self.lbl_progress = theme.label("Cycle — · site —/— · depth — mm", "hint")
+        self.lbl_progress = theme.label("Cycle — · site —/— · target — N · depth — mm", "hint")
         ll.addWidget(self.lbl_progress)
         v.addWidget(lc)
 
@@ -506,8 +515,10 @@ class MainWindow(QMainWindow):
         if not self.sites.selected():
             QMessageBox.information(self, "Run", "Enable at least one site")
             return False
-        if self.par["depth_start"].value() > self.par["depth_max"].value():
-            QMessageBox.information(self, "Run", "Depth start is deeper than depth max")
+        f = {k: self.par[k].value() for k in ("f_start", "f_end", "f_max")}
+        f_stop = self.lim["f_stop"].value()
+        if not (f["f_start"] <= f["f_end"] < f["f_max"] < f_stop):
+            QMessageBox.information(self, "Run", f"Need target start ≤ target end < stop-site Fz < F stop ({f_stop:.1f} N)")
             return False
         half = min(self.sites.long_mm / self.sites.nu, self.sites.short_mm / self.sites.nv) / 2
         if self.par["tan_dist"].value() > half:
@@ -604,15 +615,15 @@ class MainWindow(QMainWindow):
             name = row[1]
             if name in EVENT_SKIP:
                 return
-            note = row[7]
+            note = row[8]
             if note.startswith("{"):                       # events.csv의 note는 JSON: 화면에는 값만
                 try:
                     note = "; ".join(f"{k}: {v}" if k != "note" else str(v) for k, v in json.loads(note).items())
                 except ValueError:
                     pass
             txt = " ".join(x for x in (f"site {row[2]}" if row[2] else "", f"cycle {row[3]}" if row[3] else "",
-                                       f"{row[4]} mm" if row[4] else "", row[5], f"Fz {row[6]} N" if row[6] else "",
-                                       note) if x)
+                                       f"target {row[4]} N" if row[4] else "", f"{row[5]} mm" if row[5] else "",
+                                       row[6], f"Fz {row[7]} N" if row[7] else "", note) if x)
             self._add_line(name, txt)
         elif kind == "trip":
             self._add_line("TRIP", m[1])
@@ -633,8 +644,9 @@ class MainWindow(QMainWindow):
         self.sites.set_progress(site, [k for _, k in p.get("done", [])])
         self.now["site"].setText(f"{site + 1}" if site is not None else "—")
         self.now["dir"].setText((p.get("dir") or "—").replace("-", "−"))
-        d = p.get("depth_mm")
+        f, d = p.get("f_target"), p.get("depth_mm")
         self.lbl_progress.setText(f"Cycle {p.get('cycle', 0) + 1} · site {p.get('i', 0) + 1}/{p.get('n', 0)} · "
+                                  f"target {'—' if f is None else f'{f:.1f}'} N · "
                                   f"depth {'—' if d is None else f'{d:.2f}'} mm"
                                   + (f" · peak {p['fz_peak']:.2f} N" if p.get("fz_peak") is not None else ""))
 
@@ -657,6 +669,7 @@ class MainWindow(QMainWindow):
         self.btn_recover.setEnabled(estop and not busy)
         self.btn_resume.setEnabled(idle and self.can_resume and self.plane_T is not None)
         self.btn_limits.setEnabled(not busy)
+        self.btn_align_plane.setEnabled(idle and self.plane_T is not None)
         for sp in self.par.values():
             sp.setEnabled(not busy)
         theme.set_chip(self.lbl_state, "E-STOP" if estop else STATE_TEXT.get(st, st),
@@ -689,12 +702,16 @@ class MainWindow(QMainWindow):
                 self.lbl_pose[k].setText(f"{val:.4f}")
             self.lbl_tilt.setText(f"{tilt_from_vertical_deg(r.pose[3:]):.2f} °")
             if self.plane_T is not None:
+                self.lbl_tilt_n.setText(f"{tilt_from_normal_deg(r.pose[3:], self.plane_T):.2f} °")
                 u, v, h = base_to_uv(self.plane_T, r.pose, self.v_sign)
                 self.now["depth"].setText(f"{-h:.2f}")
                 self.sites.set_marker((u, v))
         rs = r.extra.get("robot", {}) or {}
         robot_bad = bool(rs.get("protective") or rs.get("estop"))
-        theme.set_chip(self.chip_robot, "Robot · stopped" if robot_bad else "Robot", "bad" if robot_bad else "ok")
+        if rs.get("connected") is False:             # 펜던트 Local 등: 다음 작업(Resume · 조그) 때 다시 붙인다
+            theme.set_chip(self.chip_robot, "Robot · disconnected", "bad")
+        else:
+            theme.set_chip(self.chip_robot, "Robot · stopped" if robot_bad else "Robot", "bad" if robot_bad else "ok")
         age = r.extra.get("rx_age", 9.0)
         fresh = age < 0.2 and time.perf_counter() - r.t_rx < 1.0
         theme.set_chip(self.chip_rft, "RFT" if fresh else "RFT · no data", "ok" if fresh else "bad")

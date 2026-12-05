@@ -43,7 +43,7 @@ def main() -> int:
         assert list(backend.arm.tcp_offset) == [float(x) for x in cfg["ur"]["tcp"]], "TCP not applied"
         e.submit(lambda e: e.jog([0, 0, -0.001], v=0.005)).result(10)
         assert abs(rig.robot.tcp_pose()[2] - 0.009) < 3e-4, "jog did not move"
-        e.submit(lambda e: e.align_vertical()).result(10)
+        e.submit(lambda e: e.align("vertical")).result(10)
         rig.safety.trip("test trip", "user")
         try:
             e.submit(lambda e: e.jog([0, 0, 0.001], v=0.005)).result(10)

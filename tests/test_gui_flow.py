@@ -64,7 +64,7 @@ def main() -> int:
         assert win.plane_T is not None, "plane not built"
         print("plane:", win.lbl_plane.text())
         # 2) 파라미터를 짧게, 자리 1·6만
-        for k, val in dict(f_max=5.0, depth_start=0.2, depth_step=0.4, depth_max=0.8, tan_dist=2.0,
+        for k, val in dict(f_start=1.0, f_step=3.0, f_end=4.0, f_max=6.0, depth_max=0.8, tan_dist=2.0,
                            v_press=2.0, v_tan=2.0, a_tan=20.0, lift=1.0, hold_s=0.2).items():
             win.par[k].setValue(val)
         for k in (1, 2, 3, 4):

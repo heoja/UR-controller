@@ -26,7 +26,7 @@ safety:
   dfdt_max: 200.0            # 힘 상승률 [N/s]
   stale_s: 0.1               # 데이터 끊김 [s]
   overload_mask: 255
-  d_max: 0.004               # 압입 깊이 한계 [m] (실행 중에는 지금 단계 + 0.5 mm로 자동)
+  d_max: 0.004               # 압입 깊이 한계 [m] (지금은 쓰지 않음: 깊이 상한은 params.depth_max)
 
 motion:
   z_safe: 0.005              # 자리 사이 이동 높이 [m]
@@ -35,12 +35,14 @@ motion:
   a_move: 0.3
   bias_settle_s: 0.3
 
-# 파라미터 기본값 (GUI에서 바꾸면 기억한다). 길이 mm, 속도 mm/s, 가속도 mm/s²
+# 파라미터 기본값 (GUI에서 바꾸면 기억한다). 힘 N, 길이 mm, 속도 mm/s, 가속도 mm/s²
+# 반복 기준은 힘: 목표 힘 f_start, f_start+f_step, … f_end마다 Fz가 그 값에 닿을 때까지 누르고 그 깊이에서 전단한다.
 params:
-  f_max: 20.0
-  depth_start: 0.2
-  depth_step: 0.2
-  depth_max: 3.0
+  f_start: 2.0               # 첫 목표 힘
+  f_step: 2.0                # 목표 힘 간격
+  f_end: 16.0                # 마지막 목표 힘
+  f_max: 20.0                # 유지 · 전단 중 Fz가 이 값 이상이면 그 자리 끝 (f_end < f_max < safety.f_stop)
+  depth_max: 3.0             # 목표 힘에 못 닿고 이 깊이까지 가면 그 자리 끝
   tan_dist: 2.0
   v_press: 0.2
   v_tan: 0.2

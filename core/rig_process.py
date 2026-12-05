@@ -51,7 +51,7 @@ def _job_run(e, params: dict, resume: bool = False):
 
 JOBS: Dict[str, Callable] = {
     "jog": lambda e, delta, v, frame="base": e.jog(delta, v=v, frame=frame),
-    "align": lambda e, v=0.02: e.align_vertical(v=v),
+    "align": lambda e, mode="vertical", v=0.02: e.align(mode, v=v),
     "run": _job_run,
     "recover": lambda e, dist=0.002: e.recover_and_retract(dist=dist),
 }
@@ -192,7 +192,7 @@ class _Server:
                 if job is None:
                     self.out.put(("reply", rid, False, f"Unknown command: {name}"))
                     continue
-                fut = self.rig.exp.submit(lambda e, job=job, kw=kw: job(e, **kw))
+                fut = self.rig.exp.submit(lambda e, job=job, kw=kw: job(e, **kw), prepare_robot=name != "recover")
                 fut.add_done_callback(lambda f, rid=rid: self.out.put(
                     ("reply", rid, False, f"{type(f.exception()).__name__}: {f.exception()}") if f.exception()
                     else ("reply", rid, True, f.result())))

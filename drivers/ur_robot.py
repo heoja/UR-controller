@@ -78,6 +78,7 @@ class URRobot:
         self.dash.connect()
         self._setup_args: Optional[dict] = None
         self._watchdog_hz = 0.0
+        self._reconnecting = False
 
     def _log(self, msg: str):
         if self._log_cb:
@@ -112,10 +113,30 @@ class URRobot:
         self._watchdog_hz = float(hz)
 
     # ── 상태 읽기 (수신 인터페이스는 자체 스레드가 갱신하므로 lock 불필요) ──
+    # 연결이 끊긴 수신 인터페이스는 마지막 값을 그대로 돌려준다. 그 옛 좌표로 상대 이동(조그 · 후퇴 · 들어 올림)을
+    # 계산하면 엉뚱한 곳으로 가므로, 끊겼거나 다시 붙는 중이면 읽지 않고 RobotError (CapChar 2026-11 수정).
+    @staticmethod
+    def _interface_connected(interface) -> bool:
+        check = getattr(interface, "isConnected", None)
+        try:
+            return bool(check()) if check else True
+        except Exception:
+            return False
+
+    def is_connected(self) -> bool:
+        return (not self._reconnecting and self._interface_connected(self.rc)
+                and self._interface_connected(self.rr))
+
+    def _require_receive(self):
+        if self._reconnecting or not self._interface_connected(self.rr):
+            raise RobotError("Robot receive connection is unavailable: switch the pendant to Remote, then retry")
+
     def tcp_pose(self) -> list:
+        self._require_receive()
         return list(self.rr.getActualTCPPose())
 
     def tcp_speed(self) -> list:
+        self._require_receive()
         return list(self.rr.getActualTCPSpeed())
 
     def tcp_force(self) -> list:
@@ -123,6 +144,7 @@ class URRobot:
         return list(self.rr.getActualTCPForce())
 
     def timestamp(self) -> float:
+        self._require_receive()
         return float(self.rr.getTimestamp())
 
     def is_protective_stopped(self) -> bool:
@@ -147,27 +169,84 @@ class URRobot:
                 return f() if f else None
             except Exception:
                 return None
-        return {"robot_mode": get(self.rr, "getRobotMode"), "safety_mode": get(self.rr, "getSafetyMode"),
+        if self._reconnecting:
+            return {"connected": False, "reconnecting": True, "program": None}
+        return {"connected": self.is_connected(), "reconnecting": False,
+                "robot_mode": get(self.rr, "getRobotMode"), "safety_mode": get(self.rr, "getSafetyMode"),
                 "speed_scaling": get(self.rr, "getSpeedScaling"), "protective": get(self.rr, "isProtectiveStopped"),
                 "estop": get(self.rr, "isEmergencyStopped"), "program": get(self.rc, "isProgramRunning")}
 
     # ── 이동 ────────────────────────────────────────────────────
     def ensure_running(self) -> bool:
-        """제어 스크립트가 멈춰 있으면(watchdog 끊김 등, 보호정지는 아님) 다시 올리고 설정을 다시 넣는다.
-        멈춘 스크립트는 자세 확인에도 False를 돌려줘 '안전 한계 밖'으로 잘못 보이므로 작업 전에 부른다. 다시 올렸으면 True."""
+        """제어 스크립트가 멈춰 있거나(watchdog 끊김 등, 보호정지는 아님) 통신이 끊겼으면(펜던트 Local → Remote)
+        다시 붙이고 설정을 다시 넣는다. 멈춘 스크립트는 자세 확인에도 False를 돌려줘 '안전 한계 밖'으로 잘못 보이므로
+        작업 전에 부른다. 다시 붙였으면 True. 이동은 하지 않는다."""
+        if not self.is_connected():
+            self.reconnect()
+            return True
         if self.rc.isProgramRunning():
             return False
         if self.is_protective_stopped() or self.is_emergency_stopped():
             raise RobotStoppedError("The robot is stopped: release it (Recover or teach pendant) first")
-        self._reupload()
+        self.reconnect()
         self._log("Robot control script was not running: re-uploaded it")
         return True
 
+    def _restore_dashboard_and_receive(self):
+        # Local → Remote 뒤에는 옛 Dashboard 소켓을 다시 쓰지 않는다.
+        try:
+            self.dash.disconnect()
+        except Exception:
+            pass
+        self._ok(self.dash.connect(), "Dashboard reconnect")
+        remote = getattr(self.dash, "isInRemoteControl", None)
+        if remote is not None and not remote():
+            raise RobotError("Robot is in Local mode: finish on the pendant, switch to Remote, then retry")
+        self.rr.disconnect()
+        self._ok(self.rr.reconnect(), "RTDE receive reconnect")
+        self._wait_fresh_state()
+
+    def _wait_fresh_state(self, timeout: float = 2.0):
+        """제어기 샘플이 새로 들어올 때까지 기다린다. 다시 붙인 직후 · setTcp 직후의 좌표는 옛 값(또는 플랜지 기준)일 수 있어,
+        그걸로 상대 이동을 계산하면 TCP 오프셋(수십 mm)만큼 엉뚱한 곳으로 간다."""
+        previous = float(self.rr.getTimestamp())
+        until = time.perf_counter() + timeout
+        while float(self.rr.getTimestamp()) == previous:
+            if time.perf_counter() >= until:
+                raise RobotError("No fresh robot state after reconnect: check the robot and retry")
+            time.sleep(0.01)
+
+    def _restore_control(self):
+        reconnect = getattr(self.rc, "reconnect", None)
+        if reconnect is not None:
+            self.rc.disconnect()
+            self._ok(reconnect(), "RTDE control reconnect")
+        self._reupload()
+        self._wait_fresh_state()                      # TCP 설정을 다시 넣은 뒤의 좌표를 쓴다
+
+    def reconnect(self) -> list:
+        """Remote에서 통신과 설정(TCP · 페이로드 · watchdog)만 되살린다. 이동 · 정지 해제는 하지 않는다."""
+        with self.lock:
+            self._reconnecting = True
+            try:
+                self._restore_dashboard_and_receive()
+                if self.is_protective_stopped() or self.is_emergency_stopped():
+                    raise RobotStoppedError("Robot safety stop is active: check the cause and release it first")
+                self._restore_control()
+                pose = list(self.rr.getActualTCPPose())
+                if len(pose) != 6 or not all(math.isfinite(x) for x in pose):
+                    raise RobotError("Robot returned an invalid pose after reconnect")
+            finally:
+                self._reconnecting = False
+        self._log("Robot reconnected (no motion commanded)")
+        return pose
+
     def _reupload(self, timeout: float = 5.0):
-        """제어 스크립트를 다시 올리고, 실제로 돌기 시작한 뒤에 설정(TCP · 페이로드 · watchdog)을 다시 넣는다.
+        """제어 스크립트를 (안 돌고 있으면) 다시 올리고, 실제로 돌기 시작한 뒤에 설정(TCP · 페이로드 · watchdog)을 다시 넣는다.
         올리자마자 setTcp를 보내면 아직 안 돌아 거부되는 경우가 있다 (실제 UR5e, PolyScope 5.24)."""
         with self.lock:
-            self._ok(self.rc.reuploadScript(), "reuploadScript")
+            if not self.rc.isProgramRunning():
+                self._ok(self.rc.reuploadScript(), "reuploadScript")
         t_end = time.perf_counter() + timeout
         while not self.rc.isProgramRunning():
             if time.perf_counter() > t_end:
@@ -278,6 +357,8 @@ class URRobot:
         self.rc.waitPeriod(t_start)
 
     def kick_watchdog(self) -> bool:
+        if not self.is_connected():
+            return False
         with self.lock:
             return bool(self.rc.kickWatchdog())
 
@@ -302,10 +383,12 @@ class URRobot:
                 self.lock.release()
 
     def recover(self, timeout: float = 15.0):
-        """GUI '복구' 버튼에서만 호출: 보호정지 해제 → 제어 스크립트 재업로드 → 설정 재적용.
+        """GUI '복구' 버튼에서만 호출: (통신 다시 붙임) → 보호정지 해제 → 제어 스크립트 재업로드 → 설정 재적용
+        → 새 좌표가 들어올 때까지 대기 (그 뒤 후퇴 이동을 옛 좌표로 계산하지 않게).
 
         UR은 보호정지 후 일정 시간(보통 5초)이 지나야 해제를 받아 주므로 그때까지 재시도한다.
         """
+        self._restore_dashboard_and_receive()
         if self.is_emergency_stopped():
             raise RobotError("Emergency stop is pressed: release it, clear it on the teach pendant, then retry")
         t_end = time.perf_counter() + timeout
@@ -320,7 +403,7 @@ class URRobot:
             if time.perf_counter() > t_end:
                 raise RobotError("Could not release the protective stop (check the teach pendant)")
             time.sleep(0.5)
-        self._reupload()
+        self._restore_control()
         self._log("Robot recovered")
 
     def disconnect(self):

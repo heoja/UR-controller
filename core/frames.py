@@ -3,7 +3,7 @@
 세 모서리 P1(기준) · P2(긴 변 끝) · P3(짧은 변 끝)에 압자를 닿게 놓고 기록하면:
   u = P1→P2 (긴 변), n = u × (P3−P1) 을 위(베이스 +Z)로, v = n × u (짧은 변, u에 수직)
   T = [u v n | P1]  (4×4, 열이 축, 마지막 열이 원점)
-깊이 0 = 이 평면. 누르는 방향 = −n. 접선 이동 = u·v.
+깊이 0 = 이 평면. 누르는 방향 = −n. 접선 이동 = u·v. 측정 중 툴 자세는 툴 Z = −n (압자 면 ∥ 평면, normal_rotvec).
 자리 중심은 기록한 점으로 잰 변 길이(|P1P2|, P3를 v에 투영한 길이)를 nu × nv로 나눈 칸의 중심이다.
 """
 
@@ -90,22 +90,43 @@ def closest_rotvec(r: Sequence[float], ref: Sequence[float]) -> np.ndarray:
     return alt if np.linalg.norm(alt - _arr(ref)) < np.linalg.norm(r - _arr(ref)) else r
 
 
-def vertical_rotvec(current: Sequence[float]) -> np.ndarray:
-    """툴 Z = 베이스 −Z (연직 아래). 툴 X는 지금 툴 X를 수평면에 투영 (요 각 유지)."""
+def _tool_z_to(current: Sequence[float], z) -> np.ndarray:
+    """툴 Z를 z 방향으로 세운 자세. 툴 X는 지금 툴 X를 z에 수직인 면에 투영한 방향 (요 각 유지, 기울기만 바뀜)."""
     R = Rotation.from_rotvec(_arr(current)).as_matrix()
-    x = R[:, 0].copy()
-    x[2] = 0.0
-    if np.linalg.norm(x) < 1e-6:
-        x = np.cross(R[:, 1], [0.0, 0.0, -1.0])
+    z = _arr(z) / np.linalg.norm(z)
+    x = R[:, 0] - (R[:, 0] @ z) * z
+    if np.linalg.norm(x) < 1e-6:                 # 툴 X가 거의 z와 나란하면 툴 Y로 정한다
+        x = np.cross(R[:, 1], z)
     x /= np.linalg.norm(x)
-    z = np.array([0.0, 0.0, -1.0])
     Rt = np.column_stack([x, np.cross(z, x), z])
     return closest_rotvec(Rotation.from_matrix(Rt).as_rotvec(), current)
+
+
+def vertical_rotvec(current: Sequence[float]) -> np.ndarray:
+    """툴 Z = 베이스 −Z (연직 아래). 티칭 전 첫 설치용."""
+    return _tool_z_to(current, [0.0, 0.0, -1.0])
+
+
+def normal_rotvec(current: Sequence[float], T: np.ndarray) -> np.ndarray:
+    """툴 Z = −법선 (압자 면 ∥ 센서 평면). 측정 자세. 요는 current 그대로 (CapChar 2026-11판과 같음)."""
+    return _tool_z_to(current, -_arr(T)[:3, 2])
 
 
 def tilt_from_vertical_deg(rotvec: Sequence[float]) -> float:
     R = Rotation.from_rotvec(_arr(rotvec)).as_matrix()
     return float(np.degrees(np.arccos(np.clip(-R[2, 2], -1.0, 1.0))))
+
+
+def tilt_from_normal_deg(rotvec: Sequence[float], T: np.ndarray) -> float:
+    """툴 Z와 −법선 사이 각 (0 = 압자 면이 센서 평면과 평행)."""
+    tz = Rotation.from_rotvec(_arr(rotvec)).as_matrix()[:, 2]
+    return float(np.degrees(np.arccos(np.clip(-tz @ _arr(T)[:3, 2], -1.0, 1.0))))
+
+
+def on_plane(T: np.ndarray, xyz) -> np.ndarray:
+    """점을 평면에 법선 방향으로 내린 점 (그 자리 바로 아래 평면 위 점)."""
+    p = _arr(xyz)[:3]
+    return p - float((p - T[:3, 3]) @ T[:3, 2]) * T[:3, 2]
 
 
 def tool_pose(T: np.ndarray, p, h: float, rotvec: Sequence[float]) -> List[float]:

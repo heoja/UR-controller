@@ -9,7 +9,8 @@
   robot.csv    t, t_ctrl, t_sync, x … rz, vx, vy, vz, q0 … q5, su, sv, sh   (제어기 샘플마다, UR5e 500 Hz)
                t = PC가 읽은 시각, t_ctrl = 제어기 시각, t_sync = 그 자세였던 PC 시각 (core/clock.py)
                su, sv, sh [mm] = 평면 좌표 (평면을 만든 뒤부터)
-  events.csv   t, event, site, cycle, depth_mm, dir, fz_peak, note
+  events.csv   t, event, site, cycle, f_target, depth_mm, dir, fz_peak, note
+               f_target [N] = 그 단계의 목표 힘, depth_mm = 목표 힘에 닿아 멈춘 깊이 (평면 기준)
   ati.csv      t, fx … tz   (2차: ATI nano17. 지금은 머리만)
 모든 t는 같은 PC 시계 time.perf_counter()다.
 """
@@ -32,7 +33,7 @@ class RunLogger(threading.Thread):
         "ft":     ["t", "fx", "fy", "fz", "tx", "ty", "tz", "overload", "site", "phase"],
         "robot":  ["t", "t_ctrl", "t_sync", "x", "y", "z", "rx", "ry", "rz", "vx", "vy", "vz",
                    *[f"q{i}" for i in range(6)], "su", "sv", "sh"],
-        "events": ["t", "event", "site", "cycle", "depth_mm", "dir", "fz_peak", "note"],
+        "events": ["t", "event", "site", "cycle", "f_target", "depth_mm", "dir", "fz_peak", "note"],
         "ati":    ["t", "fx", "fy", "fz", "tx", "ty", "tz"],
     }
 
@@ -137,10 +138,9 @@ class RunLogger(threading.Thread):
         st = self.state
         self.put("ft", [f"{t:.6f}", *(f"{v:.4f}" for v in ft), overload, st["site"], st["phase"]])
 
-    def event(self, name: str, site="", cycle="", depth_mm="", dir_="", fz_peak="", **note):
-        row = [f"{time.perf_counter():.6f}", name, site, cycle,
-               f"{depth_mm:.3f}" if isinstance(depth_mm, float) else depth_mm, dir_,
-               f"{fz_peak:.3f}" if isinstance(fz_peak, float) else fz_peak,
+    def event(self, name: str, site="", cycle="", f_target="", depth_mm="", dir_="", fz_peak="", **note):
+        num = lambda x: f"{x:.3f}" if isinstance(x, float) else ("" if x is None else x)
+        row = [f"{time.perf_counter():.6f}", name, site, cycle, num(f_target), num(depth_mm), dir_, num(fz_peak),
                json.dumps(note, ensure_ascii=False) if note else ""]
         self.put("events", row)
         for fn in self.event_listeners:
@@ -149,9 +149,9 @@ class RunLogger(threading.Thread):
             except Exception:
                 pass
 
-    def phase(self, name: str, site="", cycle="", depth_mm="", dir_="", fz_peak="", **note):
+    def phase(self, name: str, site="", cycle="", f_target="", depth_mm="", dir_="", fz_peak="", **note):
         self.state = {"site": site, "phase": name}
-        self.event(name, site, cycle, depth_mm, dir_, fz_peak, **note)
+        self.event(name, site, cycle, f_target, depth_mm, dir_, fz_peak, **note)
 
     def set_plane(self, T, v_sign: float = 1.0):
         self.T = None if T is None else [list(map(float, r)) for r in T]
