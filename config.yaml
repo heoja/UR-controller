@@ -13,7 +13,7 @@ rft:
   port_linux: /dev/ttyUSB0   # Ubuntu. ls -l /dev/serial/by-id/ 의 고정 이름이 더 안전
   baud: 921600
   press_sign: -1             # 압자를 손으로 눌렀을 때 Fz가 음수면 -1, 양수면 +1
-  rate_hz: 200               # 실제 RFT 출력 주기 (CapChar가 2026-10-26 실제 장비에서 확인). 시각 추정에만 씀
+  rate_hz: 500               # 실제 RFT 출력 주기 (2026-12-09 check_hw에서 501 Hz 측정). 시각 추정에만 씀
 
 sensor:
   nu: 3                      # 긴 변(P1→P2)으로 자리 수

@@ -1,0 +1,74 @@
+# 툴 없이 UR만 시험할 때 쓰는 설정 (플랜지에 아무것도 없음). config.yaml과 ur의 tcp · payload · cog만 다르다.
+#   ./run_gui.sh --hardware --config config_notool.yaml
+#   .venv/bin/python -m tools.check_hw --no-rft --control --config config_notool.yaml
+# 이 설정에서는 RFT가 로봇에 달려 있지 않으므로 힘 안전 감시가 로봇 충돌을 보지 못한다. 공중 조그 · 정렬만 할 것.
+
+ur:
+  ip: 192.168.10.2
+  freq: 500            # UR5e 500, CB3 125
+  watchdog_hz: 20
+  tcp: [0, 0, 0, 0, 0, 0]          # 툴 없음: TCP = 플랜지 중심
+  payload_kg: 0.0
+  cog: [0, 0, 0]
+
+rft:
+  port: COM3                 # Windows
+  port_linux: /dev/ttyUSB0   # Ubuntu. ls -l /dev/serial/by-id/ 의 고정 이름이 더 안전
+  baud: 921600
+  press_sign: -1             # 압자를 손으로 눌렀을 때 Fz가 음수면 -1, 양수면 +1
+  rate_hz: 500               # 실제 RFT 출력 주기 (2026-12-09 check_hw에서 501 Hz 측정). 시각 추정에만 씀
+
+sensor:
+  nu: 3                      # 긴 변(P1→P2)으로 자리 수
+  nv: 2                      # 짧은 변(P1→P3)으로 자리 수
+
+safety:
+  f_stop: 25.0               # 누르는 힘 정지 [N] (f_max 20 N 위 여유)
+  f_lat: 15.0                # 횡력 정지 [N]. 접선 이동 중 전단력이 정상적으로 생김 → 실측 후 조정
+  t_max: 0.5                 # |Tx|, |Ty| [N·m]
+  dfdt_max: 200.0            # 힘 상승률 [N/s]
+  stale_s: 0.1               # 데이터 끊김 [s]
+  overload_mask: 255
+  d_max: 0.004               # 압입 깊이 한계 [m] (지금은 쓰지 않음: 깊이 상한은 params.depth_max)
+
+motion:
+  z_safe: 0.005              # 자리 사이 이동 높이 [m]
+  v_travel: 0.02
+  v_near: 0.002
+  a_move: 0.3
+  bias_settle_s: 0.3
+
+# 파라미터 기본값 (GUI에서 바꾸면 기억한다). 힘 N, 길이 mm, 속도 mm/s, 가속도 mm/s²
+# 반복 기준은 힘: 목표 힘 f_start, f_start+f_step, … f_end마다 Fz가 그 값에 닿을 때까지 누르고 그 깊이에서 전단한다.
+params:
+  f_start: 2.0               # 첫 목표 힘
+  f_step: 2.0                # 목표 힘 간격
+  f_end: 16.0                # 마지막 목표 힘
+  f_max: 20.0                # 유지 · 전단 중 Fz가 이 값 이상이면 그 자리 끝 (f_end < f_max < safety.f_stop)
+  depth_max: 3.0             # 목표 힘에 못 닿고 이 깊이까지 가면 그 자리 끝
+  tan_dist: 2.0
+  v_press: 0.2
+  v_tan: 0.2
+  a_tan: 2.0
+  lift: 1.0
+  hold_s: 1.0
+  repeats: 1
+
+gui:
+  jog_speed: 0.005           # [m/s]
+
+watch_idle: true             # 대기 중(프리드라이브 · 펜던트 조그)에도 힘 한계 감시
+device_priority: high        # 장치 프로세스 우선순위 (Ubuntu: nice -10, README 참고)
+
+sync:
+  robot_latency_s: 0.0
+
+logging:
+  root: runs                 # 이 폴더 기준 상대 경로도 됨
+  name: session
+  autostart: false
+
+mock:                        # 가짜 장치
+  k_N_per_mm: 8.0
+  mu: 0.3
+  unlock_delay_s: 1.0

@@ -95,7 +95,7 @@ class Experiment:
         self.robot, self.sensor, self.safety, self.log = robot, sensor, safety, log
         self.motion = motion or MotionConfig()
         self.nu, self.nv = nu, nv
-        self.points: List[Optional[list]] = [None, None, None]   # P1 · P2 · P3 (UR 자세)
+        self.points: List[Optional[list]] = [None, None, None]   # P1 · P2 · P3 = 자리 1 · nu · nu+1 중심 (UR 자세)
         self.T: Optional[np.ndarray] = None
         self.check: Optional[frames.PlaneCheck] = None
         self.sites: List[np.ndarray] = []
@@ -315,8 +315,8 @@ class Experiment:
         if any(p is None for p in self.points):
             raise RuntimeError("Record P1, P2 and P3 first")
         p1, p2, p3 = self.points
-        self.T = frames.plane_frame(p1, p2, p3)
-        self.check = frames.check_plane(p1, p2, p3)
+        self.T = frames.plane_frame(p1, p2, p3, self.nu, self.nv)
+        self.check = frames.check_plane(p1, p2, p3, self.nu, self.nv)
         self.sites = frames.site_centers_base(self.T, self.check, self.nu, self.nv)
         self.rotvec = frames.normal_rotvec(p1[3:6], self.T)   # 측정 자세: 압자 면 ∥ 평면, 요는 P1을 기록할 때 그대로
         self.n_press = -self.T[:3, 2]

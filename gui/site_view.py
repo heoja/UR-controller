@@ -1,7 +1,7 @@
 """2×3 자리 그림. 센싱 영역(긴 변 × 짧은 변)을 직사각형으로 그리고 자리 6개를 번호와 함께 보인다.
 
 클릭하면 자리를 켜고 끈다. 진행 중인 자리·끝난 자리·현재 압자 위치를 표시한다.
-좌표: u = 긴 변(P1→P2), v = 짧은 변(P1→P3), 원점 P1 = 왼쪽 아래.
+좌표: u = 긴 변, v = 짧은 변, 원점 = 왼쪽 아래 모서리. P1 · P2 · P3는 자리 1 · nu · nu+1 중심 (압자를 놓고 기록하는 곳).
 """
 
 from __future__ import annotations
@@ -89,14 +89,15 @@ class SiteView(QWidget):
             p.drawRect(cell.adjusted(2, 2, -2, -2))
             p.setPen(QColor(txt))
             p.drawText(cell, Qt.AlignCenter, str(k + 1))
-        # 모서리 표시 P1·P2·P3
+        # 티칭 점 P1·P2·P3 = 자리 1 · nu · nu+1 중심 (번호 아래에)
         p.setPen(QColor(C["muted"]))
         f.setPointSizeF(8)
         f.setBold(False)
         p.setFont(f)
-        p.drawText(QPointF(r.left() - 14, r.bottom() + 14), "P1")
-        p.drawText(QPointF(r.right() - 2, r.bottom() + 14), "P2")
-        p.drawText(QPointF(r.left() - 14, r.top() - 4), "P3")
+        centers = site_centers(self.long_mm, self.short_mm, self.nu, self.nv)
+        for name, k in (("P1", 0), ("P2", self.nu - 1), ("P3", self.nu)):
+            c = self._to_px(*centers[k])
+            p.drawText(QRectF(c.x() - du / 2, c.y() + 6, du, dv / 2 - 6), Qt.AlignHCenter | Qt.AlignTop, name)
         if self.marker:
             c = self._to_px(*self.marker)
             p.setPen(QPen(QColor(C["danger"]), 2))

@@ -1,10 +1,15 @@
 """센서 평면 좌표계 (계획2 §1).
 
-세 모서리 P1(기준) · P2(긴 변 끝) · P3(짧은 변 끝)에 압자를 닿게 놓고 기록하면:
+센싱 영역의 1/nu × 1/nv(2×3이면 1/6)를 덮는 압자를 자리 1 · nu · nu+1 (2×3이면 1 · 3 · 4번) 위에 가운데 맞춰
+살짝 닿게 놓고 P1 · P2 · P3로 기록한다. 압자 면 전체로 닿으므로 모서리 한 점에 맞추는 것보다 덜 흔들린다.
+  P1 = 자리 1 중심 (P1 모서리 칸), P2 = 자리 nu 중심 (긴 변 끝 칸), P3 = 자리 nu+1 중심 (짧은 변 쪽 다음 줄 첫 칸)
   u = P1→P2 (긴 변), n = u × (P3−P1) 을 위(베이스 +Z)로, v = n × u (짧은 변, u에 수직)
-  T = [u v n | P1]  (4×4, 열이 축, 마지막 열이 원점)
+  칸 간격 du = |P1P2| / (nu−1), dv = (P3−P1)·v (바로 옆 줄)  → 긴 변 = nu·du, 짧은 변 = nv·|dv|
+  원점 = P1 − du/2·u − dv/2·v (자리 1 칸의 바깥 모서리, 예전 P1 모서리와 같은 자리)
+  T = [u v n | 원점]  (4×4, 열이 축, 마지막 열이 원점)
 깊이 0 = 이 평면. 누르는 방향 = −n. 접선 이동 = u·v. 측정 중 툴 자세는 툴 Z = −n (압자 면 ∥ 평면, normal_rotvec).
-자리 중심은 기록한 점으로 잰 변 길이(|P1P2|, P3를 v에 투영한 길이)를 nu × nv로 나눈 칸의 중심이다.
+자리 중심은 원점에서 잰 변 길이를 nu × nv로 나눈 칸의 중심이다. 자리 1 · nu 중심은 기록한 P1 · P2와 같고,
+자리 nu+1 중심은 P3를 v 방향으로만 본 점이다 (P3가 u로 어긋난 만큼은 skew로 보인다).
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ def _arr(p) -> np.ndarray:
     return np.asarray(p, dtype=float)
 
 
-def plane_frame(p1, p2, p3) -> np.ndarray:
+def _axes(p1, p2, p3):
     p1, p2, p3 = _arr(p1)[:3], _arr(p2)[:3], _arr(p3)[:3]
     u = p2 - p1
     u /= np.linalg.norm(u)
@@ -29,17 +34,31 @@ def plane_frame(p1, p2, p3) -> np.ndarray:
     n /= np.linalg.norm(n)
     if n[2] < 0:
         n = -n
-    v = np.cross(n, u)
+    return u, np.cross(n, u), n
+
+
+def _check_grid(nu: int, nv: int):
+    if nu < 2 or nv < 2:
+        raise ValueError(f"site-center teaching needs at least 2 sites along each side (nu={nu}, nv={nv})")
+
+
+def plane_frame(p1, p2, p3, nu: int = 3, nv: int = 2) -> np.ndarray:
+    """P1 · P2 · P3 = 자리 1 · nu · nu+1 중심. 원점은 자리 1 칸의 바깥 모서리로 옮긴다."""
+    _check_grid(nu, nv)
+    u, v, n = _axes(p1, p2, p3)
+    p1 = _arr(p1)[:3]
+    du = float((_arr(p2)[:3] - p1) @ u) / (nu - 1)
+    dv = float((_arr(p3)[:3] - p1) @ v)                 # 부호 있음: P3가 v의 −쪽이면 원점도 그쪽 반대로
     T = np.eye(4)
-    T[:3, 0], T[:3, 1], T[:3, 2], T[:3, 3] = u, v, n, p1
+    T[:3, 0], T[:3, 1], T[:3, 2], T[:3, 3] = u, v, n, p1 - 0.5 * du * u - 0.5 * dv * v
     return T
 
 
 @dataclass
 class PlaneCheck:
-    long_mm: float        # |P1P2|
-    short_mm: float       # P1P3를 v에 투영
-    skew_mm: float        # P1P3의 u 성분 (직각이면 0)
+    long_mm: float        # 긴 변 = |P1P2| · nu/(nu−1)
+    short_mm: float       # 짧은 변 = P1P3를 v에 투영 · nv
+    skew_mm: float        # P1P3의 u 성분 (P3가 P1 바로 옆 줄이면 0)
     angle_deg: float      # P1P2와 P1P3 사이 각 (직각이면 90)
     tilt_deg: float       # 법선과 베이스 +Z 사이 각
     v_sign: float         # P3가 v의 +쪽이면 +1 (plane_frame이 n을 위로 뒤집었을 때 −1)
@@ -48,12 +67,13 @@ class PlaneCheck:
         return {k: round(float(v), 4) for k, v in self.__dict__.items()}
 
 
-def check_plane(p1, p2, p3) -> PlaneCheck:
-    T = plane_frame(p1, p2, p3)
-    u, v, n = T[:3, 0], T[:3, 1], T[:3, 2]
+def check_plane(p1, p2, p3, nu: int = 3, nv: int = 2) -> PlaneCheck:
+    _check_grid(nu, nv)
+    u, v, n = _axes(p1, p2, p3)
     a, b = _arr(p2)[:3] - _arr(p1)[:3], _arr(p3)[:3] - _arr(p1)[:3]
     cos = float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b)))
-    return PlaneCheck(long_mm=float(np.linalg.norm(a)) * 1e3, short_mm=abs(float(b @ v)) * 1e3,
+    return PlaneCheck(long_mm=float(np.linalg.norm(a)) * 1e3 * nu / (nu - 1),
+                      short_mm=abs(float(b @ v)) * 1e3 * nv,
                       skew_mm=float(b @ u) * 1e3, angle_deg=math.degrees(math.acos(max(-1.0, min(1.0, cos)))),
                       tilt_deg=math.degrees(math.acos(max(-1.0, min(1.0, float(n[2]))))),
                       v_sign=1.0 if float(b @ v) >= 0 else -1.0)

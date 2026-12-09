@@ -10,9 +10,9 @@ rig.start()
 e = rig.exp
 try:
     rig.logger.start_recording(name="mock")
-    # 사람이 세 모서리에 압자를 닿게 놓는 흉내: 표면 z=0, P1 (0.40,0), P2 +25 mm x, P3 +18 mm y
+    # 사람이 압자를 자리 1 · 3 · 4 중심에 닿게 놓는 흉내: 표면 z=0, 영역 25 × 18 mm, 모서리 (0.40, 0)
     z = 0.0
-    for i, (x, y) in enumerate([(0.40, 0.0), (0.425, 0.0), (0.40, 0.018)]):
+    for i, (x, y) in enumerate([(0.40 + 0.025 / 6, 0.0045), (0.40 + 0.025 * 5 / 6, 0.0045), (0.40 + 0.025 / 6, 0.0135)]):
         e.submit(lambda e, p=[x, y, z + 0.005, math.pi, 0, 0]: e._guarded_move(p, 0.02)).result()
         e.submit(lambda e, p=[x, y, z, math.pi, 0, 0]: e._guarded_move(p, 0.005)).result()
         print("P%d" % (i + 1), e.record_point(i), "fz", round(rig.sensor.fz_press(), 3))

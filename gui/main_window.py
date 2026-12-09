@@ -229,15 +229,16 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(10)
 
-        sa, sl = theme.card("Sensor area · 3-point plane")
+        sa, sl = theme.card("Sensor area · 3-point plane (indenter centered on sites)")
         g = QGridLayout()
         g.setHorizontalSpacing(10)
         self.lbl_pt = []
-        for i, txt in enumerate(("corner (origin)", "along long side", "along short side")):
+        nu = self.rig.info.get("nu", 3)
+        for i, k in enumerate((1, nu, nu + 1)):     # 압자(자리 한 칸 크기)를 그 자리 중심에 놓고 기록
             b = theme.button(f"Record P{i + 1}")
             b.clicked.connect(lambda _=False, i=i: self.record_point(i))
             g.addWidget(b, i, 0)
-            g.addWidget(theme.label(txt, "kvKey"), i, 1)
+            g.addWidget(theme.label(f"indenter on site {k}", "kvKey"), i, 1)
             lab = theme.label("not recorded", "kvVal")
             g.addWidget(lab, i, 2)
             self.lbl_pt.append(lab)
@@ -499,11 +500,11 @@ class MainWindow(QMainWindow):
         self.sites.set_size(c["long_mm"], c["short_mm"])
         warn = []
         if abs(c["angle_deg"] - 90) > 3:
-            warn.append(f"corner angle {c['angle_deg']:.1f}°")
+            warn.append(f"P1–P2 / P1–P3 angle {c['angle_deg']:.1f}°")
         if c["tilt_deg"] > 2:
             warn.append(f"plane tilt {c['tilt_deg']:.1f}°")
         self.lbl_plane.setText(f"Plane: long {c['long_mm']:.2f} mm · short {c['short_mm']:.2f} mm · "
-                               f"corner {c['angle_deg']:.1f}° · tilt {c['tilt_deg']:.2f}°"
+                               f"angle {c['angle_deg']:.1f}° · tilt {c['tilt_deg']:.2f}°"
                                + (f"   ⚠ {', '.join(warn)}" if warn else "   ✓"))
         theme.set_chip(self.chip_plane, "Plane", "warn" if warn else "ok")
         self._update_buttons()
