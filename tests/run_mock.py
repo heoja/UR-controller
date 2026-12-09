@@ -18,7 +18,7 @@ try:
         print("P%d" % (i + 1), e.record_point(i), "fz", round(rig.sensor.fz_press(), 3))
         e.submit(lambda e, p=[x, y, z + 0.005, math.pi, 0, 0]: e._guarded_move(p, 0.02)).result()
     print("plane", e.build_plane())
-    pr = Params(f_start=1.0, f_step=2.0, f_end=5.0, f_max=7.0, depth_max=1.0e-3, tan_dist=2e-3,
+    pr = Params(f_start=1.0, f_step=2.0, f_end=5.0, f_max=7.0, depth_max=1.0e-3, f_shear=0.8, tan_max=2e-3,
                 v_press=2e-3, v_tan=2e-3, a_tan=0.02, lift=1e-3, hold_s=0.2, sites=(0, 5), return_mode=sys.argv[1] if len(sys.argv) > 1 else "lift")
     e.on_progress = lambda d: print("  progress", d)
     t0 = time.perf_counter()

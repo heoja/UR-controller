@@ -103,7 +103,8 @@ class MockRig(_Rig):
         mock = cfg.get("mock", {}) or {}
         self.run_root = run_root
         self.surface = FlatSurface(point=(0.40, 0.0, 0.0), normal=(0.0, 0.0, 1.0),
-                                   k_N_per_mm=float(mock.get("k_N_per_mm", 8.0)), mu=float(mock.get("mu", 0.3)))
+                                   k_N_per_mm=float(mock.get("k_N_per_mm", 8.0)), mu=float(mock.get("mu", 0.3)),
+                                   kt_N_per_mm=float(mock.get("kt_N_per_mm", 2.0)))
         start = (0.40, 0.0, 0.01, math.pi, 0.0, 0.0)
         self.backend = MockURBackend(start_pose=start, unlock_delay_s=float(mock.get("unlock_delay_s", 1.0)))
         self.arm = self.backend.arm

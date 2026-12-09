@@ -36,14 +36,16 @@ motion:
   bias_settle_s: 0.3
 
 # 파라미터 기본값 (GUI에서 바꾸면 기억한다). 힘 N, 길이 mm, 속도 mm/s, 가속도 mm/s²
-# 반복 기준은 힘: 목표 힘 f_start, f_start+f_step, … f_end마다 Fz가 그 값에 닿을 때까지 누르고 그 깊이에서 전단한다.
+# 반복 기준은 힘: 목표 힘 f_start, f_start+f_step, … f_end마다 Fz가 그 값에 닿을 때까지 누르고,
+# 그 깊이에서 횡력이 f_shear에 닿을 때까지 전단한다.
 params:
   f_start: 2.0               # 첫 목표 힘
   f_step: 2.0                # 목표 힘 간격
   f_end: 16.0                # 마지막 목표 힘
   f_max: 20.0                # 유지 · 전단 중 Fz가 이 값 이상이면 그 자리 끝 (f_end < f_max < safety.f_stop)
   depth_max: 3.0             # 목표 힘에 못 닿고 이 깊이까지 가면 그 자리 끝
-  tan_dist: 2.0
+  f_shear: 1.0               # 전단 목표: 횡력 크기 √(Fx²+Fy²)가 이 값에 닿으면 전단을 멈춤 (< safety.f_lat)
+  tan_max: 2.0               # 전단 최대 거리: f_shear에 못 닿으면 여기서 멈춤 (자리 반 폭 이하)
   v_press: 0.2
   v_tan: 0.2
   a_tan: 2.0
@@ -68,4 +70,5 @@ logging:
 mock:                        # 가짜 장치
   k_N_per_mm: 8.0
   mu: 0.3
+  kt_N_per_mm: 2.0          # 접선 강성 (미끄러지기 전 횡력 / 거리)
   unlock_delay_s: 1.0

@@ -3,6 +3,7 @@
 머리 막대: 앱 이름 · 모드 · 장치 상태 칩 · 실행 상태 · STOP
 기록 막대: 저장 폴더 · 이름 · Start logging
 왼쪽: Jog · Align · TCP 자세      가운데: Sensor area(3점) · Sites(2×3) · Parameters      오른쪽: 그래프 · 현재값 · 실행 · 이벤트
+Parameters 카드의 Recipe 줄: 힘 기준 파라미터 · 안전 한계를 YAML로 저장 / 불러오기 (core/recipe.py). 평면은 넣지 않는다.
 
 장치는 별도 프로세스 (core/rig_process.py). 이 창은 RigProxy.call()로 명령을 보내고 30 Hz 타이머에서 poll()로
 알림·그래프 데이터를 받는다. 이 창에는 다른 스레드가 없다. 화면 글은 영어.
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog, QFrame, Q
                                QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QRadioButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
+from core import recipe
 from core.experiment import ABORTED, DONE, ERROR, ESTOP, IDLE, PAUSED, RUNNING
 from core.frames import base_to_uv, tilt_from_normal_deg, tilt_from_vertical_deg
 from gui import theme
@@ -37,7 +39,6 @@ EVENT_COLOR = {"TRIP": C["danger"], "ESTOP": C["danger"], "ERROR": C["danger"], 
                "RUN_DONE": C["ok"], "RECOVERED": C["ok"], "PLANE": C["ok"], "SITE_DONE": C["text2"],
                "F_MAX_REACHED": C["warn"], "DEPTH_LIMIT": C["warn"]}
 PLOT_S = 20.0            # 그래프 창 [s]
-MM = ("depth_max", "tan_dist", "v_press", "v_tan", "a_tan", "lift")   # mm → m
 
 
 def _spin(val: float, lo: float, hi: float, step: float, dec: int = 2, suffix: str = "") -> QDoubleSpinBox:
@@ -255,6 +256,19 @@ class MainWindow(QMainWindow):
         v.addWidget(sc, 1)
 
         pa, pl = theme.card("Parameters")
+        row0 = QHBoxLayout()
+        row0.addWidget(theme.label("Recipe", "kvKey"))
+        self.btn_rload = theme.button("Load…", "", "Load force-based parameters and safety limits from a recipe file. "
+                                                   "Every logged run leaves its recipe.yaml in its folder.")
+        self.btn_rload.clicked.connect(self.load_recipe)
+        self.btn_rsave = theme.button("Save…", "", "Save the parameters and safety limits as a recipe file "
+                                                   "(the plane P1–P3 is setup, not part of the recipe)")
+        self.btn_rsave.clicked.connect(self.save_recipe)
+        row0.addWidget(self.btn_rload)
+        row0.addWidget(self.btn_rsave)
+        self.lbl_recipe = theme.elided(str(self.settings.value("recipe_name", "") or ""), "hint")
+        row0.addWidget(self.lbl_recipe, 1)
+        pl.addLayout(row0)
         g3 = QGridLayout()
         g3.setHorizontalSpacing(10)
         g3.setVerticalSpacing(6)
@@ -266,7 +280,8 @@ class MainWindow(QMainWindow):
             ("f_end", "Target force end", _spin(d.get("f_end", 16.0), 0.1, 50, 0.5, 1, "N")),
             ("f_max", "Stop site at Fz ≥", _spin(d.get("f_max", 20.0), 0.5, 50, 0.5, 1, "N")),
             ("depth_max", "Depth limit", _spin(d.get("depth_max", 3.0), 0.1, 10, 0.1, 1, "mm")),
-            ("tan_dist", "Tangential distance", _spin(d.get("tan_dist", 2.0), 0.1, 10, 0.5, 1, "mm")),
+            ("f_shear", "Shear to |F lat| =", _spin(d.get("f_shear", 1.0), 0.05, 50, 0.1, 2, "N")),
+            ("tan_max", "Max shear distance", _spin(d.get("tan_max", 2.0), 0.1, 10, 0.5, 1, "mm")),
             ("v_press", "Press speed", _spin(d.get("v_press", 0.2), 0.01, 10, 0.05, 2, "mm/s")),
             ("v_tan", "Tangential speed", _spin(d.get("v_tan", 0.2), 0.01, 10, 0.05, 2, "mm/s")),
             ("a_tan", "Tangential accel", _spin(d.get("a_tan", 2.0), 0.1, 100, 0.5, 1, "mm/s²")),
@@ -409,7 +424,7 @@ class MainWindow(QMainWindow):
 
     def params(self) -> dict:
         p = {k: sp.value() for k, sp in self.par.items()}
-        for k in MM:
+        for k in recipe.MM:
             p[k] *= 1e-3
         p["repeats"] = self.sp_repeats.value()
         p["dirs"] = [d for d, cb in self.cb_dir.items() if cb.isChecked()]
@@ -420,6 +435,66 @@ class MainWindow(QMainWindow):
         self.settings.setValue("par/repeats", p["repeats"])
         self.settings.setValue("par/return_mode", p["return_mode"])
         return p
+
+    # ── 레시피 ──
+    def _recipe_dir(self) -> str:
+        return str(self.settings.value("recipe_dir", "") or self.ed_log_root.text())
+
+    def _set_recipe_label(self, path: str, note: str = ""):
+        txt = pathlib.Path(path).parent.name + "/" + pathlib.Path(path).name + (f" · {note}" if note else "")
+        self.lbl_recipe.setText(txt)
+        self.settings.setValue("recipe_name", txt)
+        self.settings.setValue("recipe_dir", str(pathlib.Path(path).parent))
+
+    def save_recipe(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save recipe", str(pathlib.Path(self._recipe_dir()) / "recipe.yaml"),
+                                              "Recipe (*.yaml *.yml)")
+        if not path:
+            return
+        r = recipe.make(self.params(), {k: sp.value() for k, sp in self.lim.items()})
+        try:
+            pathlib.Path(path).write_text(recipe.dump(r), encoding="utf-8")
+        except OSError as e:
+            QMessageBox.warning(self, "Recipe", f"Could not save {path}:\n{e}")
+            return
+        self._set_recipe_label(path)
+        self._add_line("RECIPE", f"saved {path}")
+
+    def load_recipe(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Load recipe", self._recipe_dir(), "Recipe (*.yaml *.yml)")
+        if not path:
+            return
+        try:
+            r = recipe.load(pathlib.Path(path).read_text(encoding="utf-8"), len(self.sites.enabled))
+            self._apply_recipe(r)
+        except Exception as e:
+            QMessageBox.warning(self, "Recipe", f"Could not load {path}:\n{e}")
+            return
+        self._set_recipe_label(path, r["note"])
+        self._add_line("RECIPE", f"loaded {path}")
+
+    def _apply_recipe(self, r: dict):
+        """레시피 값을 화면에 넣는다. 칸이 받을 수 없는 값(범위 밖, 소수 자릿수 초과)이면 아무것도 바꾸지 않고 ValueError:
+        칸이 조용히 잘라 버리면 다른 시험이 되기 때문."""
+        p, lim = r["params"], r.get("safety")
+        boxes = [(k, sp, p[k]) for k, sp in self.par.items()] + [("repeats", self.sp_repeats, p["repeats"])]
+        if lim:
+            boxes += [(f"safety.{k}", sp, lim[k]) for k, sp in self.lim.items()]
+        for k, sp, val in boxes:
+            dec = sp.decimals() if isinstance(sp, QDoubleSpinBox) else 0
+            if not sp.minimum() <= val <= sp.maximum() or abs(round(val, dec) - val) > 1e-9:
+                raise ValueError(f"{k} = {val} does not fit the GUI field ({sp.minimum():g}–{sp.maximum():g}, "
+                                 f"{dec} decimals)")
+        for k, sp, val in boxes:
+            sp.setValue(val)
+        for d, cb in self.cb_dir.items():
+            cb.setChecked(d in p["dirs"])
+        (self.rb_pressed if p["return_mode"] == "pressed" else self.rb_lift).setChecked(True)
+        on = set(recipe.to_params(p)["sites"])
+        self.sites.enabled = [k in on for k in range(len(self.sites.enabled))]
+        self.sites.update()
+        if lim:
+            self.apply_limits()
 
     def apply_limits(self):
         kw = {k: sp.value() for k, sp in self.lim.items()}
@@ -522,8 +597,12 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Run", f"Need target start ≤ target end < stop-site Fz < F stop ({f_stop:.1f} N)")
             return False
         half = min(self.sites.long_mm / self.sites.nu, self.sites.short_mm / self.sites.nv) / 2
-        if self.par["tan_dist"].value() > half:
-            QMessageBox.information(self, "Run", f"Tangential distance must be ≤ {half:.1f} mm (half a site)")
+        if self.par["tan_max"].value() > half:
+            QMessageBox.information(self, "Run", f"Max shear distance must be ≤ {half:.1f} mm (half a site)")
+            return False
+        f_lat = self.lim["f_lat"].value()
+        if any(cb.isChecked() for cb in self.cb_dir.values()) and self.par["f_shear"].value() >= f_lat:
+            QMessageBox.information(self, "Run", f"Shear force target must be < lateral safety limit ({f_lat:.1f} N)")
             return False
         return True
 
@@ -670,6 +749,7 @@ class MainWindow(QMainWindow):
         self.btn_recover.setEnabled(estop and not busy)
         self.btn_resume.setEnabled(idle and self.can_resume and self.plane_T is not None)
         self.btn_limits.setEnabled(not busy)
+        self.btn_rload.setEnabled(not busy)
         self.btn_align_plane.setEnabled(idle and self.plane_T is not None)
         for sp in self.par.values():
             sp.setEnabled(not busy)

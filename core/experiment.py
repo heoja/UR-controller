@@ -13,7 +13,8 @@
     압자가 평면과 평행이 아니면 그 높이에서 끝(TCP)을 중심으로 기울기만 맞춘다(LEVEL).
 자리 하나 (목표 힘 F 단계마다):
     APPROACH(중심 위 lift) → PRESS(Fz ≥ F에서 멈춤, 그 깊이 d를 PRESSED로 기록) → HOLD
-    → 방향마다 TAN(깊이 d 그대로 평면과 나란히) → HOLD → 복귀 → LIFT → 다음 F
+    → 방향마다 TAN(깊이 d 그대로 평면과 나란히, |F lat| ≥ f_shear에서 멈춤 = SHEARED, 못 닿고 tan_max면 SHEAR_LIMIT)
+    → HOLD → 복귀 → LIFT → 다음 F
     복귀 모드 "lift":    LIFT(그 자리에서 법선으로) → RETURN(평면과 나란히 중심 위로) → PRESS (다시 F까지, 새 d)
                          (마지막 방향 뒤에는 PRESS 생략)
     복귀 모드 "pressed": RETURN(중심, 깊이 d 그대로, v_tan)
@@ -54,6 +55,10 @@ class FMaxReached(Exception):
     """이동 중 Fz가 기준 힘(목표 힘 또는 f_max)에 닿아 멈춤."""
 
 
+class ShearReached(Exception):
+    """전단 중 횡력 크기가 목표(f_shear)에 닿아 멈춤."""
+
+
 @dataclass
 class MotionConfig:
     z_safe: float = 0.005          # 자리 사이 이동 높이 [m]
@@ -70,7 +75,8 @@ class Params:
     f_end: float = 16.0            # 마지막 목표 힘 [N]
     f_max: float = 20.0            # 유지 · 전단 · 복귀 중 Fz가 이 값 이상이면 자리를 끝냄 [N] (f_end < f_max < 안전 f_stop)
     depth_max: float = 0.003       # 목표 힘에 못 닿고 이 깊이에 이르면 자리를 끝냄 [m]
-    tan_dist: float = 0.002        # 접선 이동 거리 [m]
+    f_shear: float = 1.0           # 전단 목표: 횡력 크기 √(Fx²+Fy²)가 이 값에 닿으면 멈춤 [N] (< 안전 f_lat)
+    tan_max: float = 0.002         # 전단 최대 거리: f_shear에 못 닿으면 여기서 멈춤 [m] (자리 반 폭 이하)
     v_press: float = 0.0002        # [m/s]
     v_tan: float = 0.0002
     a_tan: float = 0.002           # 접선 · 누름 가속도 [m/s²]
@@ -215,8 +221,9 @@ class Experiment:
             self._wait(0.1)
 
     def _move(self, pose, v: float, a: Optional[float] = None, f_max: Optional[float] = None,
-              peak: Optional[list] = None):
-        """moveL(비동기) + 도달 대기. f_max를 주면 이동 중 Fz가 그 이상일 때 감속 정지하고 FMaxReached."""
+              peak: Optional[list] = None, lat_stop: Optional[float] = None):
+        """moveL(비동기) + 도달 대기. f_max를 주면 이동 중 Fz가 그 이상일 때 감속 정지하고 FMaxReached,
+        lat_stop을 주면 횡력 크기가 그 이상일 때 감속 정지하고 ShearReached."""
         self._tick()                                   # E-STOP · 끊긴 통신이면 명령을 보내기 전에 멈춘다
         start = self.robot.tcp_pose()
         dist = math.dist(start[:3], pose[:3])
@@ -226,12 +233,17 @@ class Experiment:
 
         def tick():
             self._tick()
-            if f_max is not None or peak is not None:
+            if f_max is not None or peak is not None or lat_stop is not None:
                 fz = self.sensor.fz_press()
                 if peak is not None:
                     peak[0] = max(peak[0], fz)
-                if f_max is not None and fz >= f_max and not hit:
-                    hit.append(fz)
+                if hit:
+                    return
+                if f_max is not None and fz >= f_max:
+                    hit.append(("fz", fz))
+                elif lat_stop is not None and self.sensor.f_lat() >= lat_stop:
+                    hit.append(("lat", self.sensor.f_lat()))
+                if hit:
                     self.robot.stop_motion(a if a is not None else self.motion.a_move)
 
         try:
@@ -243,7 +255,10 @@ class Experiment:
             while self.robot.is_moving():
                 self._tick()
                 time.sleep(0.002)
-            raise FMaxReached(f"Fz {hit[0]:.2f} N ≥ f_max")
+            kind, val = hit[0]
+            if kind == "lat":
+                raise ShearReached(f"|F lat| {val:.2f} N ≥ f_shear")
+            raise FMaxReached(f"Fz {val:.2f} N ≥ f_max")
 
     def _pose_at(self, p, h: float) -> List[float]:
         return frames.tool_pose(self.T, p, h, self.rotvec)
@@ -289,6 +304,11 @@ class Experiment:
             return
         self._move(self._pose_at(p, h), v)
 
+    def _shear_dist(self, p) -> float:
+        """지금 TCP가 자리 중심 p에서 평면과 나란히 떨어진 거리 [m]."""
+        d = np.asarray(self.robot.tcp_pose()[:3], float) - p
+        return float(np.linalg.norm(d - (d @ self.T[:3, 2]) * self.T[:3, 2]))
+
     def _lift_here(self, h: float, v: float):
         """지금 자리(평면에 내린 점)에서 법선을 따라 높이 h로. 눌린 채 옆으로 끌지 않는다."""
         self._move(self._pose_at(frames.on_plane(self.T, self.robot.tcp_pose()), h), v)
@@ -329,6 +349,15 @@ class Experiment:
         return {"check": self.check.to_dict(), "tilt_tool_deg": frames.tilt_from_vertical_deg(self.rotvec),
                 "plane_T": self.T.tolist(), "v_sign": self.check.v_sign}
 
+    def _save_recipe(self, pr: Params):
+        """기록 중이면 이 실행을 다시 돌릴 수 있는 recipe.yaml을 기록 폴더에 남긴다 (core/recipe.py)."""
+        from core import recipe
+        try:
+            r = recipe.make(asdict(pr), asdict(self.safety.lim))
+            self.log.save_text("recipe.yaml", recipe.dump(r))
+        except Exception as e:                       # 기록 실패로 시험을 멈추지는 않는다
+            self.log.event("WARN", note=f"recipe.yaml not written: {e!r}")
+
     def plane_status(self) -> dict:
         return {"points": [None if p is None else list(map(float, p)) for p in self.points],
                 "check": self.check.to_dict() if self.check else None, "built": self.T is not None,
@@ -336,9 +365,9 @@ class Experiment:
 
     # ── 시험 ──
     def _tan_point(self, p, dir_: str, pr: Params) -> np.ndarray:
-        """자리 중심 p에서 dir_ 방향으로 tan_dist 옮긴 평면 위 점."""
+        """자리 중심 p에서 dir_ 방향으로 tan_max 옮긴 평면 위 점 (전단을 끝까지 했을 때)."""
         du, dv = DIRS[dir_]
-        return p + (du * self.T[:3, 0] + dv * self.T[:3, 1] * self.check.v_sign) * pr.tan_dist
+        return p + (du * self.T[:3, 0] + dv * self.T[:3, 1] * self.check.v_sign) * pr.tan_max
 
     def check_reachable(self, pr: Params) -> List[int]:
         """도달할 수 없는 자리 번호(0부터). 이동 높이 · lift · 가장 깊은 단계, 그리고 접선 이동 끝점까지 본다
@@ -361,6 +390,8 @@ class Experiment:
             raise RuntimeError("No plane: record P1–P3 and build the plane first")
         if not (0 < pr.f_start <= pr.f_end < pr.f_max < self.safety.lim.f_stop) or pr.f_step <= 0:
             raise ValueError(f"Need 0 < f_start ≤ f_end < f_max < F stop ({self.safety.lim.f_stop:.1f} N) and f_step > 0")
+        if pr.dirs and not 0 < pr.f_shear < self.safety.lim.f_lat:
+            raise ValueError(f"Need 0 < shear force target < lateral safety limit ({self.safety.lim.f_lat:.1f} N)")
         bad = self.check_reachable(pr)
         if bad:
             raise ValueError(f"Sites outside the robot's safety limits: {[k + 1 for k in bad]}")
@@ -374,7 +405,9 @@ class Experiment:
         self.log.update_meta(params=asdict(pr))
         self.log.event("RUN_START", note=f"{len(pr.sites)} sites × {pr.repeats} cycles, "
                                          f"{len(plan) - len(self.done)} remaining, "
-                                         f"F {pr.f_start:g}…{pr.f_end:g} step {pr.f_step:g} N, return={pr.return_mode}")
+                                         f"F {pr.f_start:g}…{pr.f_end:g} step {pr.f_step:g} N, "
+                                         f"shear to {pr.f_shear:g} N, return={pr.return_mode}")
+        self._save_recipe(pr)
         self.safety.arm()
         status, msg = DONE, ""
         try:
@@ -483,7 +516,16 @@ class Experiment:
                 self._set_progress(dir=dir_)
                 depth = d_mm * 1e-3
                 log.phase("TAN", site, c, f, d_mm, dir_)
-                self._move(self._pose_at(self._tan_point(p, dir_, pr), -depth), pr.v_tan, pr.a_tan, f_max=pr.f_max)
+                try:
+                    self._move(self._pose_at(self._tan_point(p, dir_, pr), -depth), pr.v_tan, pr.a_tan,
+                               f_max=pr.f_max, lat_stop=pr.f_shear)
+                    log.event("SHEAR_LIMIT", site, c, f, d_mm, dir_, self.sensor.fz_press(),
+                              f_lat=round(self.sensor.f_lat(), 3), shear_mm=round(pr.tan_max * 1e3, 3))
+                except ShearReached:                        # 감속 정지가 끝난 뒤의 거리 = 실제 전단 거리
+                    s_mm = self._shear_dist(p) * 1e3
+                    log.event("SHEARED", site, c, f, d_mm, dir_, self.sensor.fz_press(),
+                              f_lat=round(self.sensor.f_lat(), 3), shear_mm=round(s_mm, 3))
+                    self._set_progress(shear_mm=s_mm)
                 hold(dir_)
                 last = j == len(dirs) - 1
                 if pr.return_mode == "pressed":

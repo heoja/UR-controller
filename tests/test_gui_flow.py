@@ -64,7 +64,7 @@ def main() -> int:
         assert win.plane_T is not None, "plane not built"
         print("plane:", win.lbl_plane.text())
         # 2) 파라미터를 짧게, 자리 1·6만
-        for k, val in dict(f_start=1.0, f_step=3.0, f_end=4.0, f_max=6.0, depth_max=0.8, tan_dist=2.0,
+        for k, val in dict(f_start=1.0, f_step=3.0, f_end=4.0, f_max=6.0, depth_max=0.8, f_shear=0.8, tan_max=2.0,
                            v_press=2.0, v_tan=2.0, a_tan=20.0, lift=1.0, hold_s=0.2).items():
             win.par[k].setValue(val)
         for k in (1, 2, 3, 4):
@@ -96,6 +96,25 @@ def main() -> int:
         pump(0.5)
         print("final state:", rig.state, win.statusBar().currentMessage())
         assert rig.state == "DONE", rig.state
+        # 4) 기록 폴더의 recipe.yaml을 불러오면 같은 설정으로 돌아오는지 (칸에 안 맞는 값이면 아무것도 바꾸지 않는지)
+        from core import recipe
+        r = recipe.load((pathlib.Path(rig.log["dir"]) / "recipe.yaml").read_text(encoding="utf-8"))
+        assert "plane" not in r, "recipe must not hold jogged coordinates"
+        before = win.params()
+        win.par["f_shear"].setValue(5.0)
+        win.cb_dir["+u"].setChecked(False)
+        win.rb_pressed.setChecked(True)
+        win.sites.enabled = [True] * len(win.sites.enabled)
+        win._apply_recipe(r)
+        assert win.params() == before, (win.params(), before)
+        bad = {**r, "params": {**r["params"], "v_tan": 0.123}}          # 칸은 소수 둘째 자리까지
+        try:
+            win._apply_recipe(bad)
+            raise AssertionError("accepted a value the field would round")
+        except ValueError:
+            pass
+        assert win.params() == before
+        print("recipe round trip OK")
         win.toggle_logging()
         pump(1.0)
         print("log:", win.lbl_log_stats.text())

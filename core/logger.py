@@ -5,6 +5,7 @@
 
 <저장 폴더>/<날짜_시각>_<이름>/
   meta.json    설정, 평면(3점·T·자리 중심), 파라미터, 안전 한계
+  recipe.yaml  이 실행을 그대로 다시 돌리는 레시피 (core/recipe.py, 실행을 시작할 때)
   ft.csv       t, fx … tz, overload, site, phase           (RFT 샘플마다, 1 kHz)
   robot.csv    t, t_ctrl, t_sync, x … rz, vx, vy, vz, q0 … q5, su, sv, sh   (제어기 샘플마다, UR5e 500 Hz)
                t = PC가 읽은 시각, t_ctrl = 제어기 시각, t_sync = 그 자세였던 PC 시각 (core/clock.py)
@@ -168,6 +169,11 @@ class RunLogger(threading.Thread):
         self.meta.update(kv)
         if self.recording:
             self._write_meta()
+
+    def save_text(self, name: str, text: str):
+        """기록 중이면 기록 폴더에 파일 하나를 쓴다 (recipe.yaml 등)."""
+        if self.recording and self.dir is not None:
+            (self.dir / name).write_text(text, encoding="utf-8")
 
     def _write_meta_to(self, d):
         (d / "meta.json").write_text(json.dumps(self.meta, indent=2, ensure_ascii=False, default=str),

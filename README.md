@@ -1,7 +1,7 @@
-# ShearRig — UR5e 누름·전단 반복 시험 (repeatable indentation sequence)
+# ShearRig — UR5e 누름·전단 반복 시험 (repeatable shear indentation)
 
-UR5e 끝의 압자로 촉각 센서 표면을 **목표 힘까지 누르고, 누른 채 네 방향(+u −u +v −v)으로 미는** 동작을
-같은 조건으로 여러 번 반복하는 제어 프로그램입니다. 센서 특성 평가(재료별 힘–깊이, 전단 응답, 반복성)에 씁니다.
+UR5e 끝의 압자로 촉각 센서 표면을 **목표 힘까지 누르고, 누른 채 네 방향(+u −u +v −v)으로 목표 횡력까지 미는** 동작을
+같은 조건으로 여러 번 반복하는 제어 프로그램입니다. 시험 조건은 힘으로만 정한 레시피 파일 하나로 저장·재실행합니다. 센서 특성 평가(재료별 힘–깊이, 전단 응답, 반복성)에 씁니다.
 
 - 로봇: UR5e (`ur_rtde`로 제어)
 - 힘 측정: Robotous RFT 로드셀 (USB 직렬)
@@ -20,8 +20,10 @@ UR5e 끝의 압자로 촉각 센서 표면을 **목표 힘까지 누르고, 누�
 
 ### 제어 방식 (중요)
 
-- **누를 때만 힘 기준**: 법선 방향으로 천천히 내려가다 RFT의 Fz가 목표 힘에 닿으면 멈춥니다.
-- **그 뒤는 위치 유지**: 유지·전단·복귀는 멈춘 그 깊이를 지키며 움직입니다.
+- **누름은 힘 기준**: 법선 방향으로 천천히 내려가다 RFT의 Fz가 목표 힘에 닿으면 멈춥니다.
+- **전단도 힘 기준**: 그 깊이에서 평면과 나란히 밀다가 횡력 크기 √(Fx²+Fy²)가 `f_shear`에 닿으면 멈춥니다.
+  거리는 결과로 기록되고(`SHEARED`), `tan_max`는 못 닿았을 때의 최대 거리일 뿐입니다(`SHEAR_LIMIT`).
+- **그 사이는 위치 유지**: 유지·전단·복귀는 누름에서 멈춘 그 깊이를 지키며 움직입니다.
   닫힌 루프 힘 제어(전단 중 Fz를 목표값으로 보정)는 하지 않습니다.
   그래서 전단 중 Fz는 재료에 따라 변하고, 그 변화도 그대로 기록됩니다.
   - 이유: UR 내장 forceMode는 손목 F/T 센서를 써서 20 N 이하 시험에는 너무 거칩니다.
@@ -41,7 +43,8 @@ UR5e 끝의 압자로 촉각 센서 표면을 **목표 힘까지 누르고, 누�
     PRESS     법선으로 v_press로 내려가다 Fz ≥ F에서 정지 → 그 깊이 d 기록 (PRESSED)
     HOLD      hold_s 유지
     방향(+u −u +v −v)마다:
-      TAN       깊이 d 그대로 tan_dist만큼 평면과 나란히 (v_tan)
+      TAN       깊이 d 그대로 평면과 나란히 (v_tan), |F lat| ≥ f_shear에서 정지 → 그 거리 기록 (SHEARED)
+                tan_max까지 가도 못 닿으면 거기서 정지 (SHEAR_LIMIT, 자리는 계속)
       HOLD
       복귀      "lift": 들어 올림 → 중심 위로 → 다시 F까지 PRESS (방향마다 같은 힘에서 시작)
                 "pressed": 깊이 d 그대로 중심으로 돌아옴
@@ -123,7 +126,8 @@ Python 3.10–3.12 (PySide6 6.7.3 기준). `ur_rtde`는 실제 로봇에 연결�
 | Target force start / step / end | `f_start` `f_step` `f_end` | 2 / 2 / 16 N | 목표 힘 계단. 2, 4, … 16 N |
 | Stop site at Fz ≥ | `f_max` | 20 N | 유지·전단 중 이 힘을 넘으면 그 자리를 끝냄 |
 | Depth limit | `depth_max` | 3 mm | 목표 힘에 못 닿고 이 깊이까지 가면 그 자리를 끝냄 |
-| Tangential distance | `tan_dist` | 2 mm | 전단 이동 거리 (자리 반 폭 이하) |
+| Shear to \|F lat\| = | `f_shear` | 1 N | 전단 목표 횡력. 닿으면 전단을 멈춤 (안전 `f_lat`보다 작게) |
+| Max shear distance | `tan_max` | 2 mm | `f_shear`에 못 닿을 때의 최대 전단 거리 (자리 반 폭 이하) |
 | Press speed | `v_press` | 0.2 mm/s | 누르는 속도 |
 | Tangential speed / accel | `v_tan` `a_tan` | 0.2 mm/s, 2 mm/s² | 전단 속도·가속도. `a_tan`은 누름 정지 감속에도 씀 |
 | Lift height | `lift` | 1 mm | 들어 올리는 높이 (평면 위) |
@@ -132,11 +136,49 @@ Python 3.10–3.12 (PySide6 6.7.3 기준). `ur_rtde`는 실제 로봇에 연결�
 | Directions | `dirs` | 네 방향 | 모두 끄면 순수 압입 (누름 → 유지 → 들기) |
 | Return to center | `return_mode` | lift | 위 시퀀스의 복귀 방식 |
 
-조건: `0 < f_start ≤ f_end < f_max < F stop(안전)`. 이 조건에 맞지 않으면 시작하지 않습니다.
+조건: `0 < f_start ≤ f_end < f_max < F stop(안전)`, 방향을 켰으면 `0 < f_shear < Lateral(안전 f_lat)`.
+이 조건에 맞지 않으면 시작하지 않습니다.
+
+**전단 목표 지나침**도 같은 이치로 대략 `접선 강성 × v_tan² / (2 · a_tan)`만큼 큽니다. 실제 멈춘 거리와 횡력은 `SHEARED`에 남습니다.
+낮은 목표 힘에서는 재료가 `f_shear`보다 먼저 미끄러질 수 있고(횡력 ≈ 마찰계수 × Fz), 그러면 `SHEAR_LIMIT`이 됩니다.
 
 **목표 힘 지나침**: 정지 신호 뒤 감속하는 동안 더 들어가므로 실제 Fz는 목표보다 조금 큽니다.
 대략 `강성 × v_press² / (2 · a_tan)`이고, 기본값(0.2 mm/s, 2 mm/s²)이면 0.01 mm입니다.
 아주 단단한 재료에서 지나침이 크면 `v_press`를 낮춥니다. 실제로 멈춘 깊이와 그때의 Fz는 `PRESSED` 이벤트에 남습니다.
+
+### 레시피 (같은 시험 다시 돌리기)
+
+Parameters 카드의 **Recipe → Save… / Load…** 로 시험 설정을 YAML 파일 하나로 저장하고 불러옵니다.
+
+- 담는 것: 위 파라미터 전부(목표 Fz 계단, `f_shear`, 속도, 유지, 방향, 자리 번호, 반복)와 안전 한계 `f_stop`·`f_lat`·`t_max`.
+- **담지 않는 것: 평면 P1–P3 같은 조그 좌표.** 평면은 장비 셋업 때 한 번 티칭하는 값이고,
+  레시피는 힘으로만 정한 시험이라 어느 셋업에서 불러와도 같은 힘 조건으로 돕니다.
+- 기록 중에 Start하면 그 실행의 `recipe.yaml`이 기록 폴더에 자동으로 남습니다. 그 파일을 Load하면 그 실행을 그대로 반복합니다.
+- 오타 키, 범위 밖 값, GUI 칸이 반올림해 버릴 값(예: 0.123 mm/s)은 불러오지 않고 이유를 보여 줍니다 (조용히 다른 시험이 되지 않게).
+- 파일 예:
+  ```yaml
+  recipe: 1
+  note: silicone A           # 선택
+  params:
+    f_start: 2.0
+    f_step: 2.0
+    f_end: 16.0
+    f_max: 20.0
+    depth_max: 3.0
+    f_shear: 1.0
+    tan_max: 2.0
+    v_press: 0.2
+    v_tan: 0.2
+    a_tan: 2.0
+    lift: 1.0
+    hold_s: 1.0
+    repeats: 1
+    dirs: [+u, -u, +v, -v]
+    return_mode: lift
+    sites: [1, 2, 3, 4, 5, 6]
+  safety: {f_stop: 25.0, f_lat: 15.0, t_max: 0.5}
+  ```
+  `params`에서 빠진 키는 프로그램 기본값으로 채웁니다.
 
 ### 안전 한계 (`config.yaml`의 `safety`. `f_stop`·`f_lat`·`t_max`는 GUI의 Safety 줄에서도 바꿀 수 있음)
 
@@ -164,7 +206,7 @@ Python 3.10–3.12 (PySide6 6.7.3 기준). `ur_rtde`는 실제 로봇에 연결�
 | 3 | `./run_gui.sh --hardware` → 머리 막대 Robot·RFT 칩이 초록. **Jog** 1 mm씩 ±Z (공중에서) | 로봇이 1 mm 움직이고 TCP 자세가 따라 바뀜. 이벤트 창에 TRIP 없음 |
 | 4 | **Align → Vertical to robot base** (공중에서) | Tilt from vertical 0.0x° |
 | 5 | 3점 티칭: 압자를 자리 1·3·4 칸 가운데 위에 맞춰 Jog로 센서 위 2–3 mm까지, 0.1 mm step으로 내려 Fz가 0.3–1 N 뜰 때 **Record P1/P2/P3** | 평면 카드의 long/short가 센서 치수와 ±1 mm, angle 90±3°, ✓ |
-| 6 | 첫 실행: 자리 1만, 목표 힘 0.5 / 0.5 / 2 N, `f_max` 3 N, `depth_max` 0.5 mm, `tan_dist` 1 mm, `hold` 1 s, 방향 +u만 | Fz 그래프가 목표 힘마다 계단으로 오르고, 이벤트의 깊이가 단계마다 늘어남. 전단 중 횡력 크기를 적어 둠 |
+| 6 | 첫 실행: 자리 1만, 목표 힘 0.5 / 0.5 / 2 N, `f_max` 3 N, `depth_max` 0.5 mm, `f_shear` 0.3 N, `tan_max` 1 mm, `hold` 1 s, 방향 +u만 | Fz 그래프가 목표 힘마다 계단으로 오르고, 이벤트의 깊이가 단계마다 늘어남. 전단이 `SHEARED`로 멈추고 거리가 남음 (못 닿으면 `SHEAR_LIMIT`의 횡력을 보고 `f_shear` 조정) |
 | 7 | `v_tan`을 0.05 · 0.1 · 0.2 · 0.5 mm/s로 바꿔 전단 이동을 눈과 그래프로 비교 | 떨림 없는 가장 느린 값 선택 |
 | 8 | `safety.f_lat`을 6단계 횡력의 약 2배로 하고, 목표 힘·네 방향·6자리로 본 시험 | — |
 
@@ -189,12 +231,15 @@ Python 3.10–3.12 (PySide6 6.7.3 기준). `ur_rtde`는 실제 로봇에 연결�
 | `robot.csv` | t, t_ctrl, t_sync, x…rz, vx vy vz, q0…q5, su sv sh — 제어기 샘플마다 (UR5e 500 Hz). su·sv·sh = 평면 좌표 [mm] |
 | `events.csv` | t, event, site, cycle, f_target, depth_mm, dir, fz_peak, note |
 | `meta.json` | 평면 3점·변환 행렬·자리 중심, 파라미터, 안전 한계, 장비 설정 |
+| `recipe.yaml` | 이 실행을 다시 돌리는 레시피 (평면 제외). GUI Recipe → Load로 불러옴 |
 | `ati.csv` | 2차 (ATI nano17). 지금은 머리만 |
 
 - 시각 `t`는 모두 같은 PC 시계(`time.perf_counter`)입니다. 힘과 자세를 맞출 때는 `ft.csv`의 `t`와 `robot.csv`의 `t_sync`를 씁니다.
 - `events.csv`의 주요 행:
   - `PRESSED`: 목표 힘 `f_target`에 닿아 멈춘 깊이 `depth_mm`와 그때 Fz(`fz_peak` 칸)
   - `HOLD_END`: 유지 중 최대 Fz(`fz_peak`)와 유지 끝 Fz(`note`의 `fz_end`). 둘의 차이로 이완을 볼 수 있음. `dir`이 비어 있으면 누름 직후, 있으면 그 방향 전단 뒤
+  - `SHEARED`: 횡력이 `f_shear`에 닿아 멈춘 전단. `note`의 `shear_mm`(실제 거리)·`f_lat`(멈춘 뒤 횡력), `fz_peak` 칸은 그때 Fz
+  - `SHEAR_LIMIT`: `tan_max`까지 밀어도 `f_shear`에 못 닿음. `note`의 `f_lat`은 끝에서의 횡력
   - `F_MAX_REACHED`, `DEPTH_LIMIT`, `SITE_DONE`, `RUN_START`, `RUN_DONE`, `TRIP`, `ESTOP`
   - 나머지(`MOVE`, `PRESS`, `TAN`, `LIFT` …)는 단계 시작 표시. `ft.csv`의 `phase` 칸과 같습니다.
 
@@ -209,12 +254,13 @@ core/experiment.py    시험 시퀀스 · 조그 · 정렬 · 복구 (로봇에 
 core/rig_process.py   장치 프로세스(RFT 수신 · 안전 · 실행 스레드 · 로거)와 GUI 쪽 RigProxy
 core/safety.py        힘·횡력·토크·상승률·끊김 감시 → 보호정지
 core/frames.py        3점 → 평면 · 자리 중심 · 측정 자세
-core/logger.py        ft.csv · robot.csv · events.csv · meta.json
+core/recipe.py        레시피 YAML 저장 · 불러오기 · 검사 (힘 기준 설정만, 평면 제외)
+core/logger.py        ft.csv · robot.csv · events.csv · meta.json · recipe.yaml
 core/rig.py           실제 장비(HardwareRig) / 가짜 장치(MockRig) 배선
 core/clock.py         제어기 시각 ↔ PC 시각
 drivers/              ur_rtde 래퍼, RFT 수신
 gui/                  창 하나 (Jog · Align · 3점 평면 · 자리 · 파라미터 · 그래프 · Run · 이벤트)
-sim/                  가짜 UR · 가짜 RFT · 가짜 표면
+sim/                  가짜 UR · 가짜 RFT · 가짜 표면 (붙었다 미끄러지는 탄성 마찰)
 tools/check_hw.py     장비 사전 점검
 tests/                아래 참고
 ```
@@ -227,6 +273,7 @@ tests/                아래 참고
 .venv/bin/python -m tests.run_mock          # GUI 없이 티칭 → 시험 전체 (자리 1·6)
 .venv/bin/python -m tests.test_gui_flow     # GUI로 티칭 → 실행 → STOP → Recover → Resume → DONE
 .venv/bin/python -m tests.test_hw_path      # 실제 장비 코드 경로를 가짜 백엔드로
+.venv/bin/python -m tests.test_recipe       # 레시피 저장 → 불러오기, 틀린 레시피 거부 (몇 초)
 ```
 
 각각 1–2분 걸리고, 결과는 `runs_test/`에 남습니다. Windows 콘솔에서 글자가 깨지면 `PYTHONIOENCODING=utf-8`을 붙입니다.

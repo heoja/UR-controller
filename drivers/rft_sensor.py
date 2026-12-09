@@ -16,6 +16,7 @@ Force ÷50 · Torque ÷2000 환산)를 그대로 상속하고, 안전 감시와 
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -144,6 +145,10 @@ class RFTSensor(FTSensorController):
     def fz_press(self) -> float:
         """누르는 힘 [N], 압축 = 양수."""
         return self.press_sign * self.latest[2]
+
+    def f_lat(self) -> float:
+        """횡력 크기 √(Fx² + Fy²) [N]. 압자 면이 평면과 평행이라 평면 안의 전단력이다."""
+        return math.hypot(self.latest[0], self.latest[1])
 
     def latest_age(self) -> float:
         """마지막 F/T 패킷 이후 지난 시간 [s]."""
